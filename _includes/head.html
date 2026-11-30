@@ -6,7 +6,28 @@
   <meta name="description" content="{{ page.description | default: site.description }}">
   {%- assign meta_desc = page.description | default: site.description -%}
   {%- assign meta_title = page.title | default: site.title -%}
-  {%- if page.layout == "book" -%}{%- assign og_slug = page.url | split: "/" | last -%}{%- assign og_image = "/assets/images/books/covers/" | append: og_slug | append: "-900.jpg" -%}{%- else -%}{%- assign og_image = page.og_image | default: "/assets/images/og-default.jpg" -%}{%- endif %}
+  {%- comment -%}
+    Share image: page.share_image overrides everything. Book pages default to a
+    1200x630 card built from the cover; every other page uses the home hero card.
+  {%- endcomment -%}
+  {%- assign og_image = page.share_image | default: page.og_image -%}
+  {%- if og_image == nil or og_image == "" -%}
+    {%- if page.layout == "book" -%}
+      {%- assign share_slug = "" -%}
+      {%- assign _parts = page.url | split: "/" -%}
+      {%- for _part in _parts -%}
+        {%- if _part != "" -%}{%- assign share_slug = _part -%}{%- endif -%}
+      {%- endfor -%}
+      {%- assign og_image = "/assets/images/share/" | append: share_slug | append: ".jpg" -%}
+    {%- else -%}
+      {%- assign og_image = "/assets/images/share/default.jpg" -%}
+    {%- endif -%}
+  {%- endif -%}
+  {%- if page.layout == "book" -%}
+    {%- assign og_image_alt = page.share_image_alt | default: page.cover_alt | default: meta_title -%}
+  {%- else -%}
+    {%- assign og_image_alt = page.share_image_alt | default: "Prince Martin, his dog, and a dragon, from the illustrated book series by Brandon Hale" -%}
+  {%- endif -%}
   {%- if page.url == "/404.html" %}
   <meta name="robots" content="noindex">
   {%- else %}
@@ -18,11 +39,14 @@
   <meta property="og:description" content="{{ meta_desc }}">
   <meta property="og:url" content="{{ page.url | replace: 'index.html', '' | absolute_url }}">
   <meta property="og:image" content="{{ og_image | absolute_url }}">
-  <meta property="og:image:alt" content="{{ page.cover_alt | default: site.title }}">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="{{ og_image_alt }}">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="{{ meta_title }}">
   <meta name="twitter:description" content="{{ meta_desc }}">
   <meta name="twitter:image" content="{{ og_image | absolute_url }}">
+  <meta name="twitter:image:alt" content="{{ og_image_alt }}">
   <link rel="icon" href="{{ "/favicon.ico" | relative_url }}" sizes="48x48">
   <link rel="icon" href="{{ "/favicon.svg" | relative_url }}" type="image/svg+xml">
   <link rel="icon" href="{{ "/favicon-32.png" | relative_url }}" type="image/png" sizes="32x32">
