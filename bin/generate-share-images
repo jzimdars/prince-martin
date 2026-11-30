@@ -1,0 +1,492 @@
+#!/usr/bin/env python3
+"""Generate 1200x630 Open Graph / Twitter share images.
+
+Home, series, and other non-book pages use a composition of the home-page
+hero art and the Prince Martin wordmark. Book pages use the full cover
+(never cropped) on the same branded background.
+
+Usage (from the repo root):
+
+    python3 -m pip install cairosvg Pillow PyYAML   # once
+    python3 bin/generate-share-images
+
+Outputs JPEGs under assets/images/share/, each under about 300 KB.
+"""
+
+from __future__ import annotations
+
+import re
+import sys
+from io import BytesIO
+from pathlib import Path
+
+try:
+    import cairosvg
+except ImportError:
+    sys.exit(
+        "cairosvg is required to rasterize the wordmark.\n"
+        "Install it in a venv or with:  python3 -m pip install cairosvg Pillow PyYAML"
+    )
+
+import yaml
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+ROOT = Path(__file__).resolve().parents[1]
+SHARE_DIR = ROOT / "assets/images/share"
+
+W, H = 1200, 630
+GOLD = (253, 142, 28)
+HERO_DARK = (31, 32, 54)
+HERO_MID = (48, 55, 82)
+WHITE = (255, 255, 255)
+SUBTLE = (220, 222, 230)
+GOLD_BAR = 16
+MARGIN = 52
+MAX_BYTES = 300 * 1024
+
+def _fc_match(family: str, style: str) -> Path | None:
+    try:
+        import subprocess
+        out = subprocess.check_output(
+            ["fc-match", "-f", "%{family}\n%{file}", f"{family}:style={style}"],
+            text=True,
+        ).strip().splitlines()
+        if len(out) >= 2 and family.lower() in out[0].lower() and Path(out[1]).exists():
+            return Path(out[1])
+    except (FileNotFoundError, subprocess.CalledProcessError, OSError):
+        pass
+    return None
+
+
+def _first_existing(paths: list[Path]) -> Path:
+    for path in paths:
+        if path.exists():
+            return path
+    return paths[-1]
+
+
+_LIB_SANS = Path("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf")
+_LIB_SANS_BOLD = Path("/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf")
+_LIB_SERIF = Path("/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf")
+_LIB_SERIF_BOLD = Path("/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf")
+_SRC = Path("/usr/share/fonts/truetype/sand-box/custom/Source Serif Pro")
+
+FONT_SANS = _fc_match("Liberation Sans", "Regular") or _LIB_SANS
+FONT_SANS_BOLD = _fc_match("Liberation Sans", "Bold") or _LIB_SANS_BOLD
+FONT_SERIF = (
+    _fc_match("Source Serif Pro", "Regular")
+    or _first_existing([_SRC / "SourceSerifPro-Regular.ttf", _LIB_SERIF])
+)
+FONT_SERIF_BOLD = (
+    _fc_match("Source Serif Pro", "Bold")
+    or _first_existing([_SRC / "SourceSerifPro-Bold.ttf", _LIB_SERIF_BOLD])
+)
+
+SERIES_LABEL = {
+    "epic": "The Prince Martin Epic",
+    "picture": "Little Prince Martin",
+    "coloring": "The Prince Martin Epic",
+}
+
+
+def font(path: Path, size: int) -> ImageFont.FreeTypeFont:
+    if not path.exists():
+        # Fall back to Liberation, then Pillow's default.
+        for alt in (FONT_SANS_BOLD, FONT_SANS):
+            if alt.exists():
+                return ImageFont.truetype(str(alt), size)
+        return ImageFont.load_default()
+    return ImageFont.truetype(str(path), size)
+
+
+def gradient_background() -> Image.Image:
+    """Horizontal gradient matching the home-page hero, plus a gold top bar."""
+    img = Image.new("RGB", (W, H), HERO_DARK)
+    px = img.load()
+    for x in range(W):
+        # Site CSS: linear-gradient(90deg, hero-dark 20%, hero-mid 50%)
+        t = 0.0 if x < W * 0.20 else min(1.0, (x / W - 0.20) / 0.30)
+        r = int(HERO_DARK[0] + (HERO_MID[0] - HERO_DARK[0]) * t)
+        g = int(HERO_DARK[1] + (HERO_MID[1] - HERO_DARK[1]) * t)
+        b = int(HERO_DARK[2] + (HERO_MID[2] - HERO_DARK[2]) * t)
+        for y in range(GOLD_BAR, H):
+            px[x, y] = (r, g, b)
+    for y in range(GOLD_BAR):
+        for x in range(W):
+            px[x, y] = GOLD
+    return img
+
+
+def trim(im: Image.Image, padding: int = 0) -> Image.Image:
+    bbox = im.getbbox()
+    if not bbox:
+        return im
+    if padding:
+        bbox = (
+            max(0, bbox[0] - padding),
+            max(0, bbox[1] - padding),
+            min(im.width, bbox[2] + padding),
+            min(im.height, bbox[3] + padding),
+        )
+    return im.crop(bbox)
+
+
+def load_wordmark(width: int) -> Image.Image:
+    svg = (ROOT / "assets/images/prince-martin-logo.svg").read_text()
+    svg = svg.replace("<svg ", '<svg fill="white" ', 1)
+    # Rasterize large, then trim padding and scale to the requested width.
+    png = cairosvg.svg2png(bytestring=svg.encode(), output_width=2000)
+    im = trim(Image.open(BytesIO(png)).convert("RGBA"))
+    ratio = width / im.width
+    size = (width, max(1, int(round(im.height * ratio))))
+    return im.resize(size, Image.Resampling.LANCZOS)
+
+
+def load_hero() -> Image.Image:
+    im = Image.open(ROOT / "assets/images/hero.webp").convert("RGBA")
+    return trim(im)
+
+
+def fit_height(im: Image.Image, height: int) -> Image.Image:
+    ratio = height / im.height
+    size = (max(1, int(round(im.width * ratio))), height)
+    return im.resize(size, Image.Resampling.LANCZOS)
+
+
+def fit_inside(im: Image.Image, max_w: int, max_h: int) -> Image.Image:
+    ratio = min(max_w / im.width, max_h / im.height)
+    size = (max(1, int(round(im.width * ratio))), max(1, int(round(im.height * ratio))))
+    return im.resize(size, Image.Resampling.LANCZOS)
+
+
+def paste_with_shadow(
+    canvas: Image.Image,
+    sprite: Image.Image,
+    xy: tuple[int, int],
+    radius: int = 28,
+    offset: tuple[int, int] = (0, 14),
+    opacity: int = 150,
+) -> None:
+    x, y = xy
+    ox, oy = offset
+    layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    shadow = Image.new("RGBA", sprite.size, (0, 0, 0, opacity))
+    # Use the sprite's alpha as the shadow silhouette (covers are opaque).
+    if sprite.mode == "RGBA":
+        shadow.putalpha(
+            sprite.split()[-1].point(lambda a: int(opacity * a / 255) if a else 0)
+        )
+    sx, sy = x + ox, y + oy
+    layer.paste(shadow, (sx, sy), shadow)
+    layer = layer.filter(ImageFilter.GaussianBlur(radius=radius))
+    out = canvas.convert("RGBA")
+    out = Image.alpha_composite(out, layer)
+    out.paste(sprite, (x, y), sprite if sprite.mode == "RGBA" else None)
+    canvas.paste(out.convert("RGB"))
+
+
+def text_width(draw: ImageDraw.ImageDraw, text: str, font_: ImageFont.FreeTypeFont, tracking: float = 0) -> int:
+    if not text:
+        return 0
+    if tracking:
+        w = 0
+        for i, ch in enumerate(text):
+            w += int(draw.textlength(ch, font=font_))
+            if i < len(text) - 1:
+                w += int(round(tracking))
+        return w
+    return int(draw.textlength(text, font=font_))
+
+
+def draw_tracked(
+    draw: ImageDraw.ImageDraw,
+    xy: tuple[int, int],
+    text: str,
+    font_: ImageFont.FreeTypeFont,
+    fill,
+    tracking: float = 0,
+) -> int:
+    x, y = xy
+    if not tracking:
+        draw.text((x, y), text, font=font_, fill=fill)
+        return int(draw.textlength(text, font=font_))
+    for i, ch in enumerate(text):
+        draw.text((x, y), ch, font=font_, fill=fill)
+        x += int(draw.textlength(ch, font=font_)) + int(round(tracking))
+    return x - xy[0]
+
+
+def tokenize(text: str) -> list[str]:
+    """Split on spaces, but keep em/en dashes attached to the preceding word
+    so we can break *after* a dash ("Night—" / "to Save…")."""
+    parts = re.split(r"(—|–)", text)
+    tokens: list[str] = []
+    for part in parts:
+        if part in ("—", "–"):
+            if tokens:
+                tokens[-1] += part
+            else:
+                tokens.append(part)
+        else:
+            tokens.extend(part.split())
+    return tokens
+
+
+def wrap_lines(text: str, font_: ImageFont.FreeTypeFont, max_width: int, draw: ImageDraw.ImageDraw) -> list[str]:
+    words = tokenize(text)
+    lines: list[str] = []
+    current = ""
+    for word in words:
+        tentative = word if not current else f"{current} {word}"
+        if text_width(draw, tentative, font_) <= max_width:
+            current = tentative
+        else:
+            if current:
+                lines.append(current)
+            current = word
+    if current:
+        lines.append(current)
+    return lines or [text]
+
+
+def fit_wrapped_title(
+    text: str,
+    max_width: int,
+    max_height: int,
+    start_size: int,
+    min_size: int,
+    draw: ImageDraw.ImageDraw,
+) -> tuple[ImageFont.FreeTypeFont, list[str], int]:
+    best: tuple[ImageFont.FreeTypeFont, list[str], int, int, int] | None = None
+    size = start_size
+    while size >= min_size:
+        f = font(FONT_SERIF_BOLD, size)
+        lines: list[str] | None = None
+        for prefix in ("Little Prince Martin", "Prince Martin"):
+            if text.startswith(prefix + " ") and text_width(draw, prefix, f) <= max_width:
+                rest = text[len(prefix):].strip()
+                lines = [prefix] + wrap_lines(rest, f, max_width, draw)
+                break
+        if lines is None:
+            lines = wrap_lines(text, f, max_width, draw)
+        line_h = int(size * 1.18)
+        height = line_h * len(lines)
+        if height <= max_height and len(lines) <= 5:
+            # Prefer fewer lines, then a larger size.
+            # Prefer larger type; only mildly prefer fewer lines, so a long
+            # title can use three lines at a readable size instead of two tiny ones.
+            score = size - max(0, len(lines) - 2) * 10
+            if best is None or score > best[5]:
+                best = (f, lines, line_h, len(lines), size, score)
+            if len(lines) <= 2 and size >= 40:
+                return f, lines, line_h
+        size -= 1
+    if best:
+        return best[0], best[1], best[2]
+    f = font(FONT_SERIF_BOLD, min_size)
+    lines = wrap_lines(text, f, max_width, draw)
+    return f, lines, int(min_size * 1.18)
+
+
+
+def save_jpeg(im: Image.Image, path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    quality = 88
+    while quality >= 70:
+        buf = BytesIO()
+        im.convert("RGB").save(
+            buf,
+            format="JPEG",
+            quality=quality,
+            optimize=True,
+            progressive=True,
+            subsampling="4:2:0",
+        )
+        data = buf.getvalue()
+        if len(data) <= MAX_BYTES or quality == 70:
+            path.write_bytes(data)
+            print(f"  {path.relative_to(ROOT)}  {len(data)//1024} KB  q={quality}")
+            return
+        quality -= 2
+
+
+def compose_home() -> Image.Image:
+    canvas = gradient_background()
+    hero = fit_height(load_hero(), H - GOLD_BAR - 20)
+    # Sit the illustration on the right, vertically centered below the gold bar.
+    hx = W - hero.width - 16
+    hy = GOLD_BAR + (H - GOLD_BAR - hero.height) // 2
+    layer = canvas.convert("RGBA")
+    layer.paste(hero, (hx, hy), hero)
+    canvas = layer.convert("RGB")
+
+    draw = ImageDraw.Draw(canvas)
+    text_right = hx - 36  # keep type clear of the illustration
+    text_width_max = text_right - MARGIN
+
+    kicker_font = font(FONT_SANS_BOLD, 20)
+    kicker = "WELCOME TO THE WORLD OF"
+    tracking = 3.2
+    wordmark_width = min(520, text_width_max)
+    wordmark = load_wordmark(wordmark_width)
+    subtitle_font = font(FONT_SERIF, 26)
+    subtitle = "Illustrated chapter and picture books for boys"
+    sub_lines = wrap_lines(subtitle, subtitle_font, text_width_max, draw)
+    sub_line_h = 34
+
+    kicker_h = 26
+    gap_kicker_wm = 36
+    gap_wm_sub = 28
+    block_h = kicker_h + gap_kicker_wm + wordmark.height + gap_wm_sub + sub_line_h * len(sub_lines)
+    top = GOLD_BAR + (H - GOLD_BAR - block_h) // 2
+
+    draw_tracked(draw, (MARGIN, top), kicker, kicker_font, GOLD, tracking=tracking)
+    wy = top + kicker_h + gap_kicker_wm
+    layer = canvas.convert("RGBA")
+    layer.paste(wordmark, (MARGIN, wy), wordmark)
+    canvas = layer.convert("RGB")
+    draw = ImageDraw.Draw(canvas)
+
+    sy = wy + wordmark.height + gap_wm_sub
+    for i, line in enumerate(sub_lines):
+        draw.text((MARGIN, sy + i * sub_line_h), line, font=subtitle_font, fill=SUBTLE)
+
+    return canvas
+
+
+def split_title(title: str) -> tuple[str, str | None]:
+    """Use the phrase after a colon as a subtitle when present."""
+    if ": " in title:
+        main, sub = title.split(": ", 1)
+        if main and sub:
+            return main, sub
+    return title, None
+
+
+def compose_book(
+    cover_path: Path,
+    title: str,
+    kicker: str,
+) -> Image.Image:
+    canvas = gradient_background()
+    cover = Image.open(cover_path).convert("RGBA")
+    # Never crop the cover: fit it into the right-hand column.
+    max_cover_h = H - GOLD_BAR - 44
+    max_cover_w = 560
+    cover = fit_inside(cover, max_cover_w, max_cover_h)
+
+    cx = W - cover.width - 48
+    cy = GOLD_BAR + (H - GOLD_BAR - cover.height) // 2
+    paste_with_shadow(canvas, cover, (cx, cy))
+
+    draw = ImageDraw.Draw(canvas)
+    text_right = cx - 44
+    text_max = text_right - MARGIN
+
+    main_title, subtitle = split_title(title)
+
+    # Wordmark, then kicker, then title — vertically centered as a block.
+    wordmark = load_wordmark(min(380, text_max))
+    kicker_font = font(FONT_SANS_BOLD, 17)
+    title_font, title_lines, line_h = fit_wrapped_title(
+        main_title, text_max, 260, start_size=56, min_size=28, draw=draw
+    )
+    sub_font = font(FONT_SERIF, 24)
+    sub_lines = wrap_lines(subtitle, sub_font, text_max, draw) if subtitle else []
+    sub_line_h = 32
+
+    kicker_h = 22
+    gap_wm_kicker = 22
+    gap_kicker_title = 18
+    gap_title_sub = 10
+    block_h = (
+        wordmark.height
+        + gap_wm_kicker
+        + kicker_h
+        + gap_kicker_title
+        + line_h * len(title_lines)
+        + ((gap_title_sub + sub_line_h * len(sub_lines)) if sub_lines else 0)
+    )
+    top = GOLD_BAR + (H - GOLD_BAR - block_h) // 2
+    # Keep a little air under the gold bar.
+    top = max(top, GOLD_BAR + 28)
+
+    layer = canvas.convert("RGBA")
+    layer.paste(wordmark, (MARGIN, top), wordmark)
+    canvas = layer.convert("RGB")
+    draw = ImageDraw.Draw(canvas)
+
+    ky = top + wordmark.height + gap_wm_kicker
+    draw_tracked(draw, (MARGIN, ky), kicker.upper(), kicker_font, GOLD, tracking=2.4)
+
+    ty = ky + kicker_h + gap_kicker_title
+    for i, line in enumerate(title_lines):
+        draw.text((MARGIN, ty + i * line_h), line, font=title_font, fill=WHITE)
+    if sub_lines:
+        sy = ty + line_h * len(title_lines) + gap_title_sub
+        for i, line in enumerate(sub_lines):
+            draw.text((MARGIN, sy + i * sub_line_h), line, font=sub_font, fill=SUBTLE)
+
+    return canvas
+
+
+def front_matter(path: Path) -> dict:
+    text = path.read_text()
+    if not text.startswith("---"):
+        return {}
+    parts = text.split("---", 2)
+    return yaml.safe_load(parts[1]) or {}
+
+
+def book_kicker(page: dict, data: dict) -> str:
+    series = data.get("series", "")
+    series_name = SERIES_LABEL.get(series, "")
+    number = data.get("book_number")
+    page_kicker = (page.get("kicker") or "").strip()
+    if series == "coloring":
+        return "Coloring Book"
+    if page_kicker and series_name:
+        return f"{page_kicker}  ·  {series_name}"
+    return page_kicker or series_name or "Prince Martin"
+
+
+def load_books() -> list[dict]:
+    books_data = {b["slug"]: b for b in yaml.safe_load((ROOT / "_data/books.yml").read_text())}
+    books = []
+    for index in sorted((ROOT / "products").glob("*/index.html")):
+        slug = index.parent.name
+        page = front_matter(index)
+        data = books_data.get(slug, {})
+        cover = page.get("cover_image") or data.get("cover")
+        if not cover:
+            print(f"warning: no cover for {slug}", file=sys.stderr)
+            continue
+        cover_path = ROOT / cover.lstrip("/")
+        if not cover_path.exists():
+            print(f"warning: missing cover file {cover_path}", file=sys.stderr)
+            continue
+        books.append(
+            {
+                "slug": slug,
+                "title": page.get("book_title") or data.get("book_title") or slug,
+                "kicker": book_kicker(page, data),
+                "cover": cover_path,
+            }
+        )
+    return books
+
+
+def main() -> int:
+    SHARE_DIR.mkdir(parents=True, exist_ok=True)
+    print("Generating share images…")
+    save_jpeg(compose_home(), SHARE_DIR / "default.jpg")
+    for book in load_books():
+        save_jpeg(
+            compose_book(book["cover"], book["title"], book["kicker"]),
+            SHARE_DIR / f"{book['slug']}.jpg",
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
