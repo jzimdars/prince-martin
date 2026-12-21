@@ -1,0 +1,72 @@
+# Redirects from old Shopify URLs to the current static site.
+# GitHub Pages can't send HTTP redirects, so _plugins/redirects.rb writes a small
+# redirect page (meta refresh + canonical + noindex + JS replace) at each old path.
+# Old paths are listed without a trailing slash. Query strings (e.g. ?pr_prod_strat=...)
+# are ignored by GitHub Pages, so the base path is enough.
+
+# Shopify served every product under /products/<slug> and also under
+# /collections/<collection>/products/<slug>. Each slug below gets a redirect at
+# /products/<slug> (unless that page still exists) and under every collection.
+collections: [books, featured, books-only, extras]
+
+products:
+  # Current books: old collection-prefixed URLs -> the book's page
+  prince-martin-wins-his-sword: /products/prince-martin-wins-his-sword/
+  prince-martin-and-the-thieves: /products/prince-martin-and-the-thieves/
+  prince-martin-and-the-dragons-hardcover: /products/prince-martin-and-the-dragons-hardcover/
+  prince-martin-and-the-cave-bear: /products/prince-martin-and-the-cave-bear/
+  prince-martin-and-the-last-centaur: /products/prince-martin-and-the-last-centaur/
+  prince-martin-and-the-pirates: /products/prince-martin-and-the-pirates/
+  prince-martin-and-the-quest-for-the-bloodstone: /products/prince-martin-and-the-quest-for-the-bloodstone/
+  honesty-pays-a-little-prince-martin-picture-book: /products/honesty-pays-a-little-prince-martin-picture-book/
+  little-prince-martin-and-the-seven-labors-small-boys-can-do-big-jobs: /products/little-prince-martin-and-the-seven-labors-small-boys-can-do-big-jobs/
+  little-prince-martin-braves-the-night-to-save-the-day: /products/little-prince-martin-braves-the-night-to-save-the-day/
+  the-prince-martin-epic-coloring-book: /products/the-prince-martin-epic-coloring-book/
+
+  # Renamed or retired book products
+  prince-martin-epic-coloring-book: /products/the-prince-martin-epic-coloring-book/
+  prince-martin-and-the-quest-for-the-bloodstone-sneak-preview: /products/prince-martin-and-the-quest-for-the-bloodstone/
+  prince-martin-wins-his-sword-digital-download: /products/prince-martin-wins-his-sword/
+  printable-coloring-pages-free-digital-download: /coloring-pages/
+
+  # Old box sets and series products
+  princemartinepic: /series/prince-martin-epic/
+  copy-of-prince-martin-epic-3-paperback-book-set-books-1-3: /series/prince-martin-epic/
+  prince-martin-epic-3-book-set-books-1-3: /series/prince-martin-epic/
+  the-prince-martin-epic-5-book-set: /series/prince-martin-epic/
+  the-prince-martin-epic-6-book-set: /series/prince-martin-epic/
+  copy-of-the-prince-martin-epic-7-book-set: /series/prince-martin-epic/
+  little-prince-martin-3-paperback-book-set-books-1-3: /series/little-prince-martin/
+
+  # Discontinued merch
+  john-die-cut-sticker: /
+  king-die-cut-sticker: /
+  kyron-die-cut-sticker: /
+  prince-martin-circle-sticker: /
+  prince-martin-holographic-sticker: /
+  prince-martin-logo-die-cut-sticker: /
+  prince-martin-sticker: /
+  princess-meg-die-cut-sticker: /
+  sir-ray-sticker: /
+  ted-die-cut-sticker: /
+  prince-martin-magnet: /
+  prince-martin-acrylic-pin: /
+  the-prince-martin-epic-e-gift-card: /
+
+# Other old Shopify paths (and one common mistyped path)
+paths:
+  /collections: /
+  /collections/all: /
+  /collections/books: /
+  /collections/books-only: /
+  /collections/featured: /
+  /collections/extras: /
+  /products: /
+  /pages/about: /brandon-hale/
+  /pages/contact: /contact/
+  /pages/books-in-the-series: /series/prince-martin-epic/
+  /pages/prince-martin-and-the-bloodstone-trailer: /products/prince-martin-and-the-quest-for-the-bloodstone/
+  /pages/free-stuff: /coloring-pages/
+  /pages/e-books: /faq/
+  /blogs/news: /
+  /coloringpages: /coloring-pages/
