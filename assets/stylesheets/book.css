@@ -170,6 +170,9 @@
     position: absolute;
     transform: rotate(8deg);
     z-index: 1;
+
+    /* Animate with its cover across page navigations, staying above it */
+    view-transition-class: book-badge;
   }
 
   .book-badge--picture { --badge-ink: var(--color-purple); }
@@ -276,4 +279,9 @@
     .book__description > h2:first-child { margin-block-start: var(--space-double); }
     .book__gallery { order: 1; }
   }
+}
+
+/* Keep the badge snapshot above its cover's during view transitions */
+::view-transition-group(.book-badge) {
+  z-index: 1;
 }
